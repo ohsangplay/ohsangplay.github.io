@@ -58,6 +58,16 @@ window.OHSANG_SITES = [
     platforms: ["web"]
   },
   {
+    name: "오늘도 빙고",
+    category: "game",
+    description: "친구들과 방 코드 하나로 모여 하는 온라인 빙고입니다. 숫자빙고와 주제빙고, 3×3부터 9×9까지 판 크기를 고르고, 숫자를 직접 부르거나 대포로 뽑습니다.",
+    url: "https://today-bingo.ohsangplay.com/",
+    page: "games/today-bingo.html",
+    icon: "assets/icons/today-bingo.svg",
+    tags: ["빙고", "파티"],
+    platforms: ["web"]
+  },
+  {
     name: "한지붕 메모",
     category: "util",
     description: "한지붕 시리즈. 초대코드 하나로 가족과 함께 쓰는 공유 메모장입니다. 글 메모와 체크리스트를 여럿이 동시에 고쳐도 안전하게 합쳐 저장합니다.",
@@ -86,5 +96,25 @@ window.OHSANG_SITES = [
     icon: "assets/icons/dingdong.png",
     tags: ["메모", "알림"],
     platforms: ["windows"]
+  },
+  {
+    name: "하루 한돈",
+    category: "util",
+    description: "하루 한 번 금고를 열면 금 1돈이 골드바에 더해지고, 오늘의 재물운 덕담을 받는 행운 앱입니다. 10돈이 모이면 1냥 축하와 함께 금고가 업그레이드됩니다.",
+    url: "https://haru-handon.ohsangplay.com/",
+    page: "games/haru-handon.html",
+    icon: "assets/icons/haru-handon.png",
+    tags: ["행운", "출석"],
+    platforms: ["android", "ios"]
+  },
+  {
+    name: "천 마리 학",
+    category: "util",
+    description: "소원을 적은 유리통에 매일 받는 색종이로 종이학을 접어 천 마리를 모으는 앱입니다. 점선을 따라 끌어서 한 마리씩 직접 접습니다.",
+    url: "https://thousand-paper-cranes.ohsangplay.com/",
+    page: "games/thousand-cranes.html",
+    icon: "assets/icons/thousand-cranes.png",
+    tags: ["종이학", "소원"],
+    platforms: ["android"]
   }
 ];

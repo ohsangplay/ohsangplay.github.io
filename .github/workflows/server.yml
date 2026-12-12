@@ -51,6 +51,28 @@ jobs:
             exit 1
           fi
 
+          # 계정 ID: 앞뒤 공백·줄바꿈 제거. 그래도 형식(16진수 32자)이 아니면 토큰으로 계정을 찾아 쓴다
+          acc=$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')
+          if ! printf '%s' "$acc" | grep -qiE '^[0-9a-f]{32}$'; then
+            echo "::warning title=계정 ID 형식::CLOUDFLARE_ACCOUNT_ID 가 계정 ID 형식(16진수 32자)이 아니에요 (길이 ${#acc}). 토큰으로 계정을 찾아 쓸게요."
+            ids=$(curl -fsS -H "Authorization: Bearer $(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')" \
+              "https://api.cloudflare.com/client/v4/accounts?per_page=50" | node -e "
+                let s=''; process.stdin.on('data', d => s += d).on('end', () => {
+                  const j = JSON.parse(s); console.log((j.result || []).map(a => a.id).join(' '));
+                });")
+            set -- $ids
+            if [ "$#" -ne 1 ]; then
+              echo "::error title=계정 ID::토큰으로 찾은 계정이 $#개예요. Cloudflare 대시보드 오른쪽의 Account ID(16진수 32자)를 CLOUDFLARE_ACCOUNT_ID 에 다시 넣어 주세요."
+              exit 1
+            fi
+            acc=$1
+          fi
+          echo "::add-mask::$acc"
+          echo "CLOUDFLARE_ACCOUNT_ID=$acc" >> "$GITHUB_ENV"
+          tok=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')
+          echo "::add-mask::$tok"
+          echo "CLOUDFLARE_API_TOKEN=$tok" >> "$GITHUB_ENV"
+
       - name: 설치·타입 검사
         run: |
           npm install --no-audit --no-fund

@@ -286,11 +286,32 @@ async function handleReports(req: Request, url: URL, env: Env, parts: string[]):
   return err(405, "GET, PUT, PATCH, DELETE만 가능해요");
 }
 
+// ---------- 정리 ----------
+
+/** 지난 방문자 해시와 오래된 권한 요청·토큰을 지운다. cron 대신 하루 한 번쯤 요청 뒤에 돌린다 */
+async function cleanup(env: Env): Promise<void> {
+  const today = kstDay();
+  const last = await env.DB.prepare("SELECT v FROM settings WHERE k = 'last_cleanup'").first<{ v: string }>();
+  if (last?.v === today) return;
+  await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('last_cleanup', ?1) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(today).run();
+  await env.DB.prepare("DELETE FROM daily_visitors WHERE day < ?1").bind(today).run();
+  await purgeAuth(env);
+}
+
+let lastCheckDay = "";
+function maybeCleanup(env: Env, ctx: ExecutionContext): void {
+  const today = kstDay();
+  if (lastCheckDay === today) return; // 같은 인스턴스에서는 하루 한 번만 DB 확인
+  lastCheckDay = today;
+  ctx.waitUntil(cleanup(env).catch((e) => console.error("cleanup", e)));
+}
+
 // ---------- 라우팅 ----------
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    maybeCleanup(env, ctx);
     let path = url.pathname;
     if (path === BASE || path.startsWith(BASE + "/")) path = path.slice(BASE.length) || "/";
     const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
@@ -326,11 +347,5 @@ export default {
       console.error(e);
       return err(500, "서버 오류가 났어요");
     }
-  },
-
-  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
-    // 어제까지의 방문자 해시는 더 쓸 일이 없다 (합계는 daily_stats에 이미 들어 있음)
-    await env.DB.prepare("DELETE FROM daily_visitors WHERE day < ?1").bind(kstDay()).run();
-    await purgeAuth(env);
-  },
+  }
 };

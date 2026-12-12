@@ -22,9 +22,8 @@ migrations_dir = "migrations"
 [placement]
 mode = "smart"
 
-# 매일 한국 시간 새벽 4시: 방문자 수를 세려고 잠깐 둔 하루짜리 해시 지우기
-[triggers]
-crons = ["0 19 * * *"]
+# 정리 작업(지난 방문자 해시, 오래된 권한 요청·토큰)은 cron 대신 요청 처리 중에 하루 한 번쯤 돌린다.
+# 무료 플랜은 계정 전체 cron이 5개까지라 다른 프로젝트와 겹치지 않게 (src/index.ts maybeCleanup)
 
 # 승인 메일 보내기 (Cloudflare 이메일 보내기). 받는 주소는 이메일 라우팅에 인증된 주소여야 한다.
 [[send_email]]

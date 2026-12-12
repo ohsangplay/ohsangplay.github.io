@@ -59,10 +59,17 @@ jobs:
       - name: D1 준비
         run: |
           set -eo pipefail
+          npx wrangler whoami || true
           find_db() {
-            npx wrangler d1 list --json 2>/dev/null | node -e "
+            local out
+            if ! out=$(npx wrangler d1 list --json 2>d1err.txt); then
+              echo "::error title=D1 목록 실패::$(tr '\n' ' ' < d1err.txt | cut -c1-500)" >&2
+              cat d1err.txt >&2
+              return 1
+            fi
+            printf '%s' "$out" | node -e "
               let s=''; process.stdin.on('data', d => s += d).on('end', () => {
-                const db = JSON.parse(s).find(x => x.name === process.env.DB_NAME);
+                const db = JSON.parse(s || '[]').find(x => x.name === process.env.DB_NAME);
                 process.stdout.write(db ? db.uuid : '');
               });"
           }

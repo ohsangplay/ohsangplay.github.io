@@ -3,6 +3,10 @@ name: Deploy Pages
 on:
   push:
     branches: [main]
+    # 서버(server/)만 바뀐 경우는 server.yml이 배포한다
+    paths-ignore:
+      - 'server/**'
+      - '.github/workflows/server.yml'
   workflow_dispatch:
 
 permissions:
@@ -23,8 +27,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # 서버 코드(server/)와 저장소 설정 파일은 웹에 올리지 않는다
+      - name: 올릴 파일 고르기
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          rsync -a --exclude '.git' --exclude '.github' --exclude 'server' --exclude 'README.md' ./ "$RUNNER_TEMP/site/"
+          ls "$RUNNER_TEMP/site"
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: ${{ runner.temp }}/site
       - id: deployment
         uses: actions/deploy-pages@v4

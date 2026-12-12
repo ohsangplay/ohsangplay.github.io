@@ -1,0 +1,30 @@
+name = "ohsangplay-site-api"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+workers_dev = false
+
+# 운영 주소: https://api.ohsangplay.com/site/*
+# api 레코드는 한지붕 서버 때문에 이미 프록시(주황 구름)로 있어서 DNS는 따로 손댈 필요 없음.
+# /onehouse/* 는 한지붕 서버(onehouse-api)가, /site/* 는 이 서버가 받는다.
+routes = [
+  { pattern = "api.ohsangplay.com/site", zone_name = "ohsangplay.com" },
+  { pattern = "api.ohsangplay.com/site/*", zone_name = "ohsangplay.com" },
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ohsangplay-site"
+# 배포 워크플로(.github/workflows/server.yml)가 실제 ID로 바꿔서 배포한다. 없으면 아시아에 새로 만든다.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# 서버 코드를 DB 가까이에서 실행 (요청 하나에 DB를 여러 번 오가므로)
+[placement]
+mode = "smart"
+
+# 매일 한국 시간 새벽 4시: 방문자 수를 세려고 잠깐 둔 하루짜리 해시 지우기
+[triggers]
+crons = ["0 19 * * *"]
+
+# 비밀값 (wrangler secret, 배포 워크플로가 저장소 Secrets에서 넣는다)
+#   ADMIN_TOKEN  통계 조회·리포트 읽기/쓰기용 토큰. 없으면 해당 API는 503

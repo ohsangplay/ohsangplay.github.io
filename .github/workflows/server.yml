@@ -1,0 +1,93 @@
+name: Deploy Server
+
+# server/ 가 바뀌어 main 에 올라오면 Cloudflare Workers + D1 로 배포한다 → https://api.ohsangplay.com/site/
+# 필요한 저장소 Secrets
+#   CLOUDFLARE_API_TOKEN   Workers 편집 + D1 편집 + Zone(ohsangplay.com) Workers Routes 편집 권한 (한지붕과 같은 토큰 써도 됨)
+#   CLOUDFLARE_ACCOUNT_ID  Cloudflare 계정 ID
+#   SITE_ADMIN_TOKEN       통계 조회·리포트 읽기/쓰기에 쓸 토큰 (아무 긴 무작위 문자열)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SITE_ADMIN_TOKEN: ${{ secrets.SITE_ADMIN_TOKEN }}
+      DB_NAME: ohsangplay-site
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Secrets 확인
+        run: |
+          missing=""
+          for n in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SITE_ADMIN_TOKEN; do
+            [ -n "${!n}" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Secrets 없음::저장소 Settings → Secrets and variables → Actions 에$missing 를 넣어 주세요."
+            exit 1
+          fi
+
+      - name: 설치·타입 검사
+        run: |
+          npm install --no-audit --no-fund
+          npm run typecheck
+
+      - name: D1 준비
+        run: |
+          set -eo pipefail
+          find_db() {
+            npx wrangler d1 list --json 2>/dev/null | node -e "
+              let s=''; process.stdin.on('data', d => s += d).on('end', () => {
+                const db = JSON.parse(s).find(x => x.name === process.env.DB_NAME);
+                process.stdout.write(db ? db.uuid : '');
+              });"
+          }
+          DB_ID=$(find_db)
+          if [ -z "$DB_ID" ]; then
+            echo "$DB_NAME D1 데이터베이스를 아시아에 새로 만들어요."
+            npx wrangler d1 create "$DB_NAME" --location apac
+            DB_ID=$(find_db)
+          fi
+          [ -n "$DB_ID" ] || { echo "D1 데이터베이스 ID를 찾지 못했어요."; exit 1; }
+          echo "D1: $DB_ID"
+          sed -i "s/00000000-0000-0000-0000-000000000000/$DB_ID/" wrangler.toml
+          npx wrangler d1 migrations apply "$DB_NAME" --remote
+
+      - name: 배포
+        run: |
+          set -eo pipefail
+          npx wrangler deploy
+          printf '%s' "$SITE_ADMIN_TOKEN" | npx wrangler secret put ADMIN_TOKEN
+
+      - name: 확인
+        run: |
+          set -e
+          sleep 5
+          curl -fsS https://api.ohsangplay.com/site/health; echo
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $SITE_ADMIN_TOKEN" https://api.ohsangplay.com/site/stats)
+          echo "stats: $code"
+          [ "$code" = "200" ] || { echo "::warning::통계 조회가 $code 를 돌려줬어요. 토큰 반영에 몇 초 걸릴 수 있어요."; }

@@ -99,9 +99,46 @@
     });
   }
 
+  // 방문·클릭 통계 (https://api.ohsangplay.com/site/hit, 날짜별 합계만 저장)
+  var STATS_URL = "https://api.ohsangplay.com/site/hit";
+  var statsOn = /(^|\.)ohsangplay\.com$/.test(location.hostname);
+
+  function sendStat(data) {
+    if (!statsOn) return;
+    var body = JSON.stringify(data);
+    try {
+      // text/plain 이라 미리보기 요청(CORS preflight) 없이 바로 간다
+      if (navigator.sendBeacon && navigator.sendBeacon(STATS_URL, new Blob([body], { type: "text/plain" }))) return;
+      fetch(STATS_URL, { method: "POST", body: body, keepalive: true, mode: "no-cors" });
+    } catch (e) { /* 통계 실패는 무시 */ }
+  }
+
+  function trackView() {
+    sendStat({ t: "view", p: location.pathname, r: document.referrer || "" });
+  }
+
+  function trackClicks() {
+    document.addEventListener("click", function (ev) {
+      var a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+      if (!a) return;
+      var target = "";
+      var card = a.classList.contains("site-card") ? a : null;
+      if (card) {
+        var name = card.querySelector(".site-name");
+        target = name ? name.textContent : "";
+      } else if (isExternal(a.href)) {
+        // 페이지 안의 바로가기 버튼, 스토어 링크 등 바깥 주소
+        try { target = new URL(a.href).hostname; } catch (e) { return; }
+      }
+      if (target) sendStat({ t: "click", p: location.pathname, target: target });
+    }, true);
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     renderSites();
     markCurrentNav();
     fillYear();
+    trackView();
+    trackClicks();
   });
 })();

@@ -3,16 +3,21 @@
  *
  * 공개
  *   GET  /site/health                     상태 확인
+ *   GET  /site/openapi.json               API 설명서 (AI 에이전트·도구 연결용, 비밀번호 없음)
  *   POST /site/hit                        페이지 조회·링크 클릭 기록 (사이트의 site.js가 보냄)
  *
- * 토큰 필요 (Authorization: Bearer <ADMIN_TOKEN>)
+ * 비밀번호 필요: Authorization: Bearer <ADMIN_TOKEN>  또는  X-API-Key: <ADMIN_TOKEN>
  *   GET    /site/stats?from=&to=          기간별 통계 (기본: 최근 30일)
  *   GET    /site/reports                  리포트 종류 목록
- *   GET    /site/reports/:kind            그 종류의 키 목록 (?limit=50&before=<key>)
+ *   GET    /site/reports/:kind            키 목록 (?limit=50&before=<key>&prefix=<앞부분>&data=1)
+ *   POST   /site/reports/:kind            새 리포트 (키 자동: 한국 시간 2026-12-12T13-25-03-ab12)
  *   GET    /site/reports/:kind/:key       리포트 하나
- *   PUT    /site/reports/:kind/:key       리포트 저장 (본문: JSON, 있으면 덮어씀)
- *   DELETE /site/reports/:kind/:key       리포트 삭제
+ *   PUT    /site/reports/:kind/:key       저장 (없으면 만들고 있으면 통째로 덮어씀)
+ *   PATCH  /site/reports/:kind/:key       일부 고치기 (최상위 필드만 합침, null이면 그 필드 삭제)
+ *   DELETE /site/reports/:kind/:key       삭제
  */
+
+import { openapi } from "./openapi";
 
 export interface Env {
   DB: D1Database;
@@ -66,7 +71,8 @@ async function safeEqual(a: string, b: string): Promise<boolean> {
 async function requireAdmin(req: Request, env: Env): Promise<Response | null> {
   if (!env.ADMIN_TOKEN) return err(503, "ADMIN_TOKEN이 설정되지 않았어요");
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") || "");
-  if (!m || !(await safeEqual(m[1].trim(), env.ADMIN_TOKEN))) return err(401, "토큰이 맞지 않아요");
+  const given = (m ? m[1] : req.headers.get("x-api-key") || "").trim();
+  if (!given || !(await safeEqual(given, env.ADMIN_TOKEN))) return err(401, "비밀번호가 맞지 않아요");
   return null;
 }
 
@@ -194,9 +200,47 @@ async function handleStats(url: URL, env: Env): Promise<Response> {
 
 // ---------- 리포트 ----------
 
+type Row = { key: string; data: string; created_at: string; updated_at: string };
+
+function rowOut(kind: string, r: Row) {
+  return { kind, key: r.key, data: JSON.parse(r.data), created_at: r.created_at, updated_at: r.updated_at };
+}
+
+async function readJson(req: Request): Promise<{ ok: true; data: unknown } | { ok: false; res: Response }> {
+  const text = await req.text();
+  if (new TextEncoder().encode(text).length > MAX_REPORT_BYTES) return { ok: false, res: err(413, "1MB까지 저장할 수 있어요") };
+  try {
+    return { ok: true, data: JSON.parse(text) };
+  } catch {
+    return { ok: false, res: err(400, "본문이 JSON이 아니에요") };
+  }
+}
+
+function autoKey(): string {
+  const t = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 19).replace(/:/g, "-");
+  const rand = [...crypto.getRandomValues(new Uint8Array(2))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${t}-${rand}`;
+}
+
+async function getRow(env: Env, kind: string, key: string): Promise<Row | null> {
+  return env.DB.prepare("SELECT key, data, created_at, updated_at FROM reports WHERE kind = ?1 AND key = ?2")
+    .bind(kind, key)
+    .first<Row>();
+}
+
+async function upsert(env: Env, kind: string, key: string, data: unknown): Promise<Row> {
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO reports (kind, key, data, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
+     ON CONFLICT (kind, key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+  ).bind(kind, key, JSON.stringify(data), now).run();
+  return (await getRow(env, kind, key))!;
+}
+
 async function handleReports(req: Request, url: URL, env: Env, parts: string[]): Promise<Response> {
   const [kind, key] = parts;
 
+  // GET /reports
   if (!kind) {
     if (req.method !== "GET") return err(405, "GET만 가능해요");
     const r = await env.DB.prepare(
@@ -206,54 +250,74 @@ async function handleReports(req: Request, url: URL, env: Env, parts: string[]):
   }
   if (!NAME_RE.test(kind)) return err(400, "kind는 영문·숫자·_.- 로 64자까지예요");
 
+  // /reports/:kind
   if (!key) {
-    if (req.method !== "GET") return err(405, "GET만 가능해요");
-    const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "50", 10) || 50, 1), 500);
+    if (req.method === "POST") {
+      const body = await readJson(req);
+      if (!body.ok) return body.res;
+      const row = await upsert(env, kind, autoKey(), body.data);
+      return json(rowOut(kind, row), 201);
+    }
+    if (req.method !== "GET") return err(405, "GET, POST만 가능해요");
+
+    const withData = ["1", "true"].includes(url.searchParams.get("data") || "");
+    const max = withData ? 50 : 500;
+    const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "20", 10) || 20, 1), max);
     const before = url.searchParams.get("before");
-    const r = before
-      ? await env.DB.prepare(
-          `SELECT key, created_at, updated_at, LENGTH(data) AS bytes FROM reports
-            WHERE kind = ?1 AND key < ?2 ORDER BY key DESC LIMIT ?3`,
-        ).bind(kind, before, limit).all()
-      : await env.DB.prepare(
-          `SELECT key, created_at, updated_at, LENGTH(data) AS bytes FROM reports
-            WHERE kind = ?1 ORDER BY key DESC LIMIT ?2`,
-        ).bind(kind, limit).all();
-    return json({ kind, items: r.results });
+    const prefix = url.searchParams.get("prefix");
+    const where = ["kind = ?1"];
+    const args: unknown[] = [kind];
+    if (before) { args.push(before); where.push(`key < ?${args.length}`); }
+    if (prefix) { args.push(prefix.replace(/[\\%_]/g, "\\$&") + "%"); where.push(`key LIKE ?${args.length} ESCAPE '\\'`); }
+    args.push(limit);
+    const cols = withData ? "key, data, created_at, updated_at" : "key, created_at, updated_at, LENGTH(data) AS bytes";
+    const r = await env.DB.prepare(
+      `SELECT ${cols} FROM reports WHERE ${where.join(" AND ")} ORDER BY key DESC LIMIT ?${args.length}`,
+    ).bind(...args).all();
+    const items = withData ? (r.results as Row[]).map((x) => rowOut(kind, x)) : r.results;
+    const next = r.results.length === limit ? (r.results[r.results.length - 1] as { key: string }).key : null;
+    return json({ kind, items, next_before: next });
   }
   if (!KEY_RE.test(key) || parts.length > 2) return err(400, "key는 영문·숫자·_.:- 로 128자까지예요");
 
+  // /reports/:kind/:key
   if (req.method === "GET") {
-    const row = await env.DB.prepare("SELECT data, created_at, updated_at FROM reports WHERE kind = ?1 AND key = ?2")
-      .bind(kind, key)
-      .first<{ data: string; created_at: string; updated_at: string }>();
-    if (!row) return err(404, "리포트가 없어요");
-    return json({ kind, key, data: JSON.parse(row.data), created_at: row.created_at, updated_at: row.updated_at });
+    const row = await getRow(env, kind, key);
+    return row ? json(rowOut(kind, row)) : err(404, "리포트가 없어요");
   }
 
   if (req.method === "PUT") {
-    const text = await req.text();
-    if (new TextEncoder().encode(text).length > MAX_REPORT_BYTES) return err(413, "1MB까지 저장할 수 있어요");
-    let data: unknown;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      return err(400, "본문이 JSON이 아니에요");
+    const body = await readJson(req);
+    if (!body.ok) return body.res;
+    const existed = !!(await getRow(env, kind, key));
+    const row = await upsert(env, kind, key, body.data);
+    return json(rowOut(kind, row), existed ? 200 : 201);
+  }
+
+  if (req.method === "PATCH") {
+    const body = await readJson(req);
+    if (!body.ok) return body.res;
+    const patch = body.data;
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) return err(400, "PATCH 본문은 JSON 객체여야 해요");
+    const row = await getRow(env, kind, key);
+    if (!row) return err(404, "리포트가 없어요");
+    const cur = JSON.parse(row.data);
+    if (!cur || typeof cur !== "object" || Array.isArray(cur)) return err(409, "저장된 데이터가 객체가 아니라 합칠 수 없어요. PUT으로 덮어써 주세요");
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null) delete cur[k];
+      else cur[k] = v;
     }
-    const now = new Date().toISOString();
-    await env.DB.prepare(
-      `INSERT INTO reports (kind, key, data, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
-       ON CONFLICT (kind, key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-    ).bind(kind, key, JSON.stringify(data), now).run();
-    return json({ ok: true, kind, key, updated_at: now });
+    const merged = JSON.stringify(cur);
+    if (new TextEncoder().encode(merged).length > MAX_REPORT_BYTES) return err(413, "합친 결과가 1MB를 넘어요");
+    return json(rowOut(kind, await upsert(env, kind, key, cur)));
   }
 
   if (req.method === "DELETE") {
     const r = await env.DB.prepare("DELETE FROM reports WHERE kind = ?1 AND key = ?2").bind(kind, key).run();
-    return r.meta.changes ? json({ ok: true }) : err(404, "리포트가 없어요");
+    return r.meta.changes ? json({ ok: true, kind, key }) : err(404, "리포트가 없어요");
   }
 
-  return err(405, "GET, PUT, DELETE만 가능해요");
+  return err(405, "GET, PUT, PATCH, DELETE만 가능해요");
 }
 
 // ---------- 라우팅 ----------
@@ -270,6 +334,9 @@ export default {
         if (req.method === "OPTIONS") return new Response(null, { status: 204 });
         if (req.method !== "POST") return err(405, "POST만 가능해요");
         return await handleHit(req, env);
+      }
+      if (parts[0] === "openapi.json") {
+        return json(openapi(url.origin), 200, { "access-control-allow-origin": "*" });
       }
       if (parts.length === 0 || parts[0] === "health") {
         return json({ ok: true, service: "ohsangplay-site-api", day: kstDay() });

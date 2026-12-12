@@ -3,26 +3,26 @@
  *
  * 공개
  *   GET  /site/health                     상태 확인
- *   GET  /site/openapi.json               API 설명서 (AI 에이전트·도구 연결용, 비밀번호 없음)
+ *   GET  /site/openapi.json               API 설명서 (AI 에이전트·도구 연결용)
  *   POST /site/hit                        페이지 조회·링크 클릭 기록 (사이트의 site.js가 보냄)
+ *   /site/auth/*                          메일 승인 방식 권한 요청 (src/auth.ts)
  *
- * 비밀번호 필요: Authorization: Bearer <ADMIN_TOKEN>  또는  X-API-Key: <ADMIN_TOKEN>
- *   GET    /site/stats?from=&to=          기간별 통계 (기본: 최근 30일)
- *   GET    /site/reports                  리포트 종류 목록
- *   GET    /site/reports/:kind            키 목록 (?limit=50&before=<key>&prefix=<앞부분>&data=1)
+ * 토큰 필요: Authorization: Bearer <토큰>  또는  X-API-Key: <토큰>
+ *   토큰은 /site/auth/request 로 요청 → 주인이 메일에서 허용 → /site/auth/token 으로 받는다
+ *   GET    /site/stats?from=&to=          기간별 통계 (stats 권한)
+ *   GET    /site/reports                  리포트 종류 목록 (아래 모두 reports 권한)
+ *   GET    /site/reports/:kind            키 목록 (?limit=20&before=<key>&prefix=<앞부분>&data=1)
  *   POST   /site/reports/:kind            새 리포트 (키 자동: 한국 시간 2026-12-12T13-25-03-ab12)
  *   GET    /site/reports/:kind/:key       리포트 하나
  *   PUT    /site/reports/:kind/:key       저장 (없으면 만들고 있으면 통째로 덮어씀)
  *   PATCH  /site/reports/:kind/:key       일부 고치기 (최상위 필드만 합침, null이면 그 필드 삭제)
  *   DELETE /site/reports/:kind/:key       삭제
  */
-
+import { handleAuth, purgeAuth, requireScope } from "./auth";
 import { openapi } from "./openapi";
+import { Env, addDays, err, json, kstDay, randomToken, sha256 } from "./util";
 
-export interface Env {
-  DB: D1Database;
-  ADMIN_TOKEN?: string;
-}
+export type { Env };
 
 const BASE = "/site";
 const MAX_REPORT_BYTES = 1_000_000; // D1 행 하나에 넉넉히 들어가는 크기
@@ -31,49 +31,15 @@ const BOT_UA = /bot|crawl|spider|slurp|preview|monitor|headless|lighthouse|faceb
 const NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
-// ---------- 공통 ----------
-
-function json(data: unknown, status = 200, extra: HeadersInit = {}): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
-  });
-}
-
-function err(status: number, message: string): Response {
-  return json({ error: message }, status);
-}
-
-/** 한국 시간 기준 날짜 (YYYY-MM-DD) */
-function kstDay(d = new Date()): string {
-  return new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
-}
-
-function addDays(day: string, n: number): string {
-  const d = new Date(day + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-
-async function sha256(text: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** 길이가 달라도 시간이 같게 걸리는 비교 */
-async function safeEqual(a: string, b: string): Promise<boolean> {
-  const [ha, hb] = await Promise.all([sha256(a), sha256(b)]);
-  let diff = 0;
-  for (let i = 0; i < ha.length; i++) diff |= ha.charCodeAt(i) ^ hb.charCodeAt(i);
-  return diff === 0;
-}
-
-async function requireAdmin(req: Request, env: Env): Promise<Response | null> {
-  if (!env.ADMIN_TOKEN) return err(503, "ADMIN_TOKEN이 설정되지 않았어요");
-  const m = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") || "");
-  const given = (m ? m[1] : req.headers.get("x-api-key") || "").trim();
-  if (!given || !(await safeEqual(given, env.ADMIN_TOKEN))) return err(401, "비밀번호가 맞지 않아요");
-  return null;
+/** 방문자 해시에 섞을 무작위 값 (처음 한 번 만들어 DB에 둔다) */
+let saltCache: string | null = null;
+async function visitorSalt(env: Env): Promise<string> {
+  if (saltCache) return saltCache;
+  const row = await env.DB.prepare("SELECT v FROM settings WHERE k = 'visitor_salt'").first<{ v: string }>();
+  if (row) return (saltCache = row.v);
+  await env.DB.prepare("INSERT OR IGNORE INTO settings (k, v) VALUES ('visitor_salt', ?1)").bind(randomToken(32)).run();
+  const again = await env.DB.prepare("SELECT v FROM settings WHERE k = 'visitor_salt'").first<{ v: string }>();
+  return (saltCache = again!.v);
 }
 
 // ---------- 통계 수집 ----------
@@ -149,7 +115,7 @@ async function handleHit(req: Request, env: Env): Promise<Response> {
     // 하루 방문자: IP·브라우저·날짜를 섞은 해시로만 센다 (원래 값은 저장 안 함, 다음 날 지움)
     const ip = req.headers.get("cf-connecting-ip") || "";
     const ua = req.headers.get("user-agent") || "";
-    const hash = (await sha256(`${day}|${ip}|${ua}|${env.ADMIN_TOKEN || "ohsangplay"}`)).slice(0, 32);
+    const hash = (await sha256(`${day}|${ip}|${ua}|${await visitorSalt(env)}`)).slice(0, 32);
     const ins = await env.DB.prepare("INSERT OR IGNORE INTO daily_visitors (day, hash) VALUES (?1, ?2)")
       .bind(day, hash)
       .run();
@@ -341,15 +307,18 @@ export default {
       if (parts.length === 0 || parts[0] === "health") {
         return json({ ok: true, service: "ohsangplay-site-api", day: kstDay() });
       }
+      if (parts[0] === "auth") {
+        return await handleAuth(req, url, env, parts[1] || "");
+      }
       if (parts[0] === "stats") {
-        const denied = await requireAdmin(req, env);
-        if (denied) return denied;
+        const p = await requireScope(req, env, "stats");
+        if (p instanceof Response) return p;
         if (req.method !== "GET") return err(405, "GET만 가능해요");
         return await handleStats(url, env);
       }
       if (parts[0] === "reports") {
-        const denied = await requireAdmin(req, env);
-        if (denied) return denied;
+        const p = await requireScope(req, env, "reports");
+        if (p instanceof Response) return p;
         return await handleReports(req, url, env, parts.slice(1));
       }
       return err(404, "없는 주소예요");
@@ -362,5 +331,6 @@ export default {
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     // 어제까지의 방문자 해시는 더 쓸 일이 없다 (합계는 daily_stats에 이미 들어 있음)
     await env.DB.prepare("DELETE FROM daily_visitors WHERE day < ?1").bind(kstDay()).run();
+    await purgeAuth(env);
   },
 };

@@ -4,7 +4,7 @@ name: Deploy Server
 # 필요한 저장소 Secrets
 #   CLOUDFLARE_API_TOKEN   Workers 편집 + D1 편집 + Zone(ohsangplay.com) Workers Routes 편집 권한 (한지붕과 같은 토큰 써도 됨)
 #   CLOUDFLARE_ACCOUNT_ID  Cloudflare 계정 ID
-#   SITE_ADMIN_TOKEN       통계 조회·리포트 읽기/쓰기에 쓸 토큰 (아무 긴 무작위 문자열)
+#   OWNER_EMAIL            권한 승인 메일을 받을 주소 (Cloudflare 이메일 라우팅에 인증된 받는 주소)
 on:
   push:
     branches: [main]
@@ -30,7 +30,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      SITE_ADMIN_TOKEN: ${{ secrets.SITE_ADMIN_TOKEN }}
+      OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
       DB_NAME: ohsangplay-site
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -43,7 +43,7 @@ jobs:
       - name: Secrets 확인
         run: |
           missing=""
-          for n in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SITE_ADMIN_TOKEN; do
+          for n in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID OWNER_EMAIL; do
             [ -n "${!n}" ] || missing="$missing $n"
           done
           if [ -n "$missing" ]; then
@@ -81,13 +81,14 @@ jobs:
         run: |
           set -eo pipefail
           npx wrangler deploy
-          printf '%s' "$SITE_ADMIN_TOKEN" | npx wrangler secret put ADMIN_TOKEN
+          printf '%s' "$OWNER_EMAIL" | npx wrangler secret put OWNER_EMAIL
 
       - name: 확인
         run: |
           set -e
           sleep 5
           curl -fsS https://api.ohsangplay.com/site/health; echo
-          code=$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $SITE_ADMIN_TOKEN" https://api.ohsangplay.com/site/stats)
-          echo "stats: $code"
-          [ "$code" = "200" ] || { echo "::warning::통계 조회가 $code 를 돌려줬어요. 토큰 반영에 몇 초 걸릴 수 있어요."; }
+          curl -fsS -o /dev/null https://api.ohsangplay.com/site/openapi.json && echo "openapi ok"
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://api.ohsangplay.com/site/reports)
+          echo "토큰 없이 reports: $code (401이어야 정상)"
+          [ "$code" = "401" ]

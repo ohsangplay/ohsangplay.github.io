@@ -13,62 +13,93 @@ Settings → Secrets and variables → Actions → New repository secret
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | 한지붕(onehouse) 저장소에 넣은 것과 같은 토큰 |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 계정 ID |
-| `SITE_ADMIN_TOKEN` | 통계·리포트 API용 토큰. 긴 무작위 문자열 (예: `openssl rand -hex 32`) |
+| `OWNER_EMAIL` | 권한 승인 메일을 받을 주소. Cloudflare 이메일 라우팅의 **받는 주소(Destination addresses)에 인증된 주소**여야 메일이 갑니다 |
 
 넣은 뒤 Actions → Deploy Server → Run workflow.
+메일 주소는 저장소(공개)에 남지 않도록 Secret으로만 넣습니다.
+
+## 인증: 메일 승인
+
+비밀번호를 미리 나눠 주지 않습니다. 에이전트가 권한을 요청하면 주인 메일로 확인 메일이 가고, 주인이 허용해야 토큰이 나옵니다.
+
+```
+에이전트                               서버                                  주인(메일)
+  │ POST /site/auth/request ─────────▶ │ ── 확인 메일 (확인 코드 K7Q-3XF) ──▶ │
+  │ ◀── request_id, poll_secret,        │                                     │ 링크 열기 → 코드 확인 → [허용]
+  │     user_code(K7Q-3XF)              │ ◀─────────────────────────────────── │
+  │ POST /site/auth/token (5초마다) ──▶ │                                     │
+  │ ◀── 202 기다리는 중 … 200 access_token (한 번만)                          │
+  │ 이후 Authorization: Bearer osp_…  로 리포트 CRUD                            │
+```
+
+- 확인 코드(`user_code`)는 에이전트 화면과 메일에 똑같이 보입니다. 같을 때만 허용하세요.
+- 메일 링크를 **열기만 해서는 허용되지 않습니다** (Gmail 보안 검사기가 링크를 미리 열어도 안전). 페이지의 버튼을 눌러야 합니다.
+- 요청은 15분 안에 허용해야 하고, 허용 후 15분 안에 에이전트가 토큰을 받아 가야 합니다.
+- 토큰 기간은 기본 30일(요청 시 `days` 1~90). 만료되면 에이전트가 다시 요청하면 됩니다.
+- **권한 취소**: 그때 받은 메일 링크를 다시 열면 토큰 상태(마지막 사용 시각 포함)와 "권한 취소" 버튼이 있습니다. 에이전트가 `DELETE /site/auth/me`로 스스로 취소할 수도 있습니다.
+- 권한 종류: `reports`(리포트 CRUD, 기본), `stats`(방문 통계 보기). 메일에 어떤 권한을 요청했는지 나옵니다.
+- 스팸 방지: 같은 IP 시간당 5번, 전체 시간당 20번, 확인 대기 중인 요청 5개까지.
+- 토큰·확인 링크 코드·폴링 비밀은 서버에 SHA-256 해시로만 저장합니다.
 
 ## API
 
-비밀번호가 필요한 요청은 `Authorization: Bearer <SITE_ADMIN_TOKEN>` 또는 `X-API-Key: <SITE_ADMIN_TOKEN>` 헤더를 붙입니다.
-설명서(OpenAPI): `https://api.ohsangplay.com/site/openapi.json` (비밀번호 없이 열림, 비밀번호 값은 들어 있지 않음)
+토큰이 필요한 요청은 `Authorization: Bearer <access_token>` 또는 `X-API-Key: <access_token>` 헤더를 붙입니다.
+설명서(OpenAPI): `https://api.ohsangplay.com/site/openapi.json`
 
-| 메서드·경로 | 비밀번호 | 설명 |
+| 메서드·경로 | 토큰 | 설명 |
 |---|---|---|
 | `GET /site/health` | | 상태 확인 |
 | `GET /site/openapi.json` | | API 설명서 |
 | `POST /site/hit` | | 페이지 조회·클릭 기록 (사이트의 `assets/site.js`가 보냄, ohsangplay.com과 그 서브도메인에서만 받음) |
-| `GET /site/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` | ✔ | 기간 합계, 날짜별 조회·방문자·클릭, 페이지별 조회, 클릭 대상, 유입 사이트 (기본 최근 30일) |
-| `GET /site/reports` | ✔ | 리포트 종류 목록 |
-| `GET /site/reports/:kind` | ✔ | 목록 (최신 먼저). `limit`(기본 20), `before`(다음 페이지는 응답의 `next_before`), `prefix`(예: `2026-12`), `data=1`(내용까지) |
-| `POST /site/reports/:kind` | ✔ | 새로 만들기, 키 자동 (`2026-12-12T13-25-03-ab12`) |
-| `GET /site/reports/:kind/:key` | ✔ | 하나 읽기 |
-| `PUT /site/reports/:kind/:key` | ✔ | 저장. 없으면 만들고(201) 있으면 통째로 덮어씀(200) |
-| `PATCH /site/reports/:kind/:key` | ✔ | 일부 고치기. 최상위 필드만 합치고 `null`인 필드는 삭제 |
-| `DELETE /site/reports/:kind/:key` | ✔ | 삭제 |
+| `POST /site/auth/request` | | 권한 요청 `{"agent":"이름","scopes":["reports"],"days":30}` |
+| `POST /site/auth/token` | | 결과 확인·토큰 받기 `{"request_id":"…","poll_secret":"…"}` |
+| `GET /site/auth/me` · `DELETE /site/auth/me` | ✔ | 내 토큰 정보 / 스스로 취소 |
+| `GET /site/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` | stats | 기간 합계, 날짜별 조회·방문자·클릭, 페이지별 조회, 클릭 대상, 유입 사이트 (기본 최근 30일) |
+| `GET /site/reports` | reports | 리포트 종류 목록 |
+| `GET /site/reports/:kind` | reports | 목록 (최신 먼저). `limit`(기본 20), `before`(다음 페이지는 응답의 `next_before`), `prefix`(예: `2026-12`), `data=1`(내용까지) |
+| `POST /site/reports/:kind` | reports | 새로 만들기, 키 자동 (`2026-12-12T13-25-03-ab12`) |
+| `GET /site/reports/:kind/:key` | reports | 하나 읽기 |
+| `PUT /site/reports/:kind/:key` | reports | 저장. 없으면 만들고(201) 있으면 통째로 덮어씀(200) |
+| `PATCH /site/reports/:kind/:key` | reports | 일부 고치기. 최상위 필드만 합치고 `null`인 필드는 삭제 |
+| `DELETE /site/reports/:kind/:key` | reports | 삭제 |
 
 `kind`는 영문·숫자·`_.-` 64자, `key`는 영문·숫자·`_.:-` 128자까지, 내용은 JSON 1MB까지.
 날짜(`2026-12-12`)나 주차(`2026-W50`)를 키로 쓰면 최신순으로 정렬됩니다.
 
 ```bash
-T=<SITE_ADMIN_TOKEN>
-curl -X PUT https://api.ohsangplay.com/site/reports/stock/2026-12-12 \
-  -H "authorization: Bearer $T" -H "content-type: application/json" \
+API=https://api.ohsangplay.com/site
+# 1) 권한 요청 → 메일에서 허용
+curl -X POST $API/auth/request -H "content-type: application/json" -d '{"agent":"주식 리포트 에이전트"}'
+# 2) 허용 뒤 토큰 받기
+curl -X POST $API/auth/token -H "content-type: application/json" -d '{"request_id":"…","poll_secret":"…"}'
+T=osp_…
+# 3) CRUD
+curl -X PUT $API/reports/stock/2026-12-12 -H "authorization: Bearer $T" -H "content-type: application/json" \
   -d '{"title":"12월 2주차","items":[{"ticker":"005930","close":71000}]}'
-curl -X PATCH https://api.ohsangplay.com/site/reports/stock/2026-12-12 \
-  -H "x-api-key: $T" -d '{"summary":"반도체 강세"}'
-curl -H "x-api-key: $T" "https://api.ohsangplay.com/site/reports/stock?prefix=2026-12&data=1"
-curl -X DELETE -H "x-api-key: $T" https://api.ohsangplay.com/site/reports/stock/2026-12-12
+curl -X PATCH $API/reports/stock/2026-12-12 -H "x-api-key: $T" -d '{"summary":"반도체 강세"}'
+curl -H "x-api-key: $T" "$API/reports/stock?prefix=2026-12&data=1"
+curl -X DELETE -H "x-api-key: $T" $API/reports/stock/2026-12-12
 ```
 
 ## 다른 AI 에이전트에 붙이기
 
-1. 에이전트 설정의 비밀값(환경 변수·시크릿 칸)에 `SITE_ADMIN_TOKEN`과 **같은 값**을 넣습니다. GitHub Secrets는 다시 읽을 수 없으니 값을 따로 보관해 두세요.
-2. 도구를 OpenAPI로 연결하는 에이전트(예: GPT의 Actions)라면 `https://api.ohsangplay.com/site/openapi.json`을 불러오고 인증을 API Key(헤더 `X-API-Key`) 또는 Bearer로 설정합니다.
-3. 명령어·코드를 실행하는 에이전트라면 아래 안내문을 그대로 붙여 넣습니다.
+명령어·코드를 실행할 수 있는 에이전트라면 아래 안내문을 그대로 붙여 넣으면 됩니다.
 
 ```text
-리포트는 https://api.ohsangplay.com/site/reports 에 JSON으로 저장한다.
-모든 요청에 헤더 X-API-Key: $SITE_ADMIN_TOKEN 을 붙인다 (값은 환경 변수에서 읽고 출력하지 않는다).
-- 저장/덮어쓰기: PUT /site/reports/{종류}/{키}  본문 JSON
-- 일부 수정:     PATCH /site/reports/{종류}/{키}  본문 JSON 객체 (null이면 그 필드 삭제)
-- 읽기:          GET /site/reports/{종류}/{키}
-- 목록:          GET /site/reports/{종류}?limit=20&data=1
-- 삭제:          DELETE /site/reports/{종류}/{키}
+리포트는 https://api.ohsangplay.com/site 에 JSON으로 저장한다. 형식: https://api.ohsangplay.com/site/openapi.json
+[권한 받기] 저장된 토큰이 없거나 401을 받으면:
+  1. POST /auth/request  본문 {"agent":"<내 이름>","scopes":["reports"]}
+  2. 응답의 user_code를 사용자에게 보여 주고 "메일에서 이 코드를 확인하고 허용해 주세요"라고 말한다.
+  3. POST /auth/token 본문 {"request_id":..., "poll_secret":...} 을 5초마다 호출. 200이면 access_token을 저장한다 (출력하지 않는다).
+     403=거절, 410=만료(다시 1부터).
+[사용] 모든 요청에 헤더 Authorization: Bearer <access_token>
+  - 저장/덮어쓰기: PUT /reports/{종류}/{키}  본문 JSON
+  - 일부 수정:     PATCH /reports/{종류}/{키}  본문 JSON 객체 (null이면 그 필드 삭제)
+  - 읽기:          GET /reports/{종류}/{키}
+  - 목록:          GET /reports/{종류}?limit=20&data=1
+  - 삭제:          DELETE /reports/{종류}/{키}
 주식 리포트는 종류 stock, 키는 한국 날짜 YYYY-MM-DD 로 쓴다.
-자세한 형식: https://api.ohsangplay.com/site/openapi.json
 ```
-
-비밀번호를 바꾸려면 GitHub Secret `SITE_ADMIN_TOKEN`을 새 값으로 고치고 Deploy Server를 다시 실행한 뒤, 에이전트 쪽 값도 바꿉니다.
 
 ## 저장하는 통계
 
@@ -80,8 +111,8 @@ curl -X DELETE -H "x-api-key: $T" https://api.ohsangplay.com/site/reports/stock/
 ```bash
 cd server
 npm install
-echo 'ADMIN_TOKEN=dev-token' > .dev.vars
+printf 'OWNER_EMAIL=owner@example.com\nDEV_EXPOSE_REVIEW_URL=1\n' > .dev.vars   # 로컬 전용: 응답에 확인 링크를 같이 줌
 npm run db:migrate:local
-npx wrangler dev          # http://127.0.0.1:8787/site/health
-node test/smoke.mjs       # 다른 터미널에서
+npx wrangler dev          # http://127.0.0.1:8787/site/health  (메일은 .wrangler/tmp/email/ 에 파일로 저장)
+node test/smoke.mjs       # 다른 터미널에서: 요청→허용→토큰→CRUD→통계→취소 전체 확인
 ```

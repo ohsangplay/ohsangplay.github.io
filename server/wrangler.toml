@@ -26,5 +26,12 @@ mode = "smart"
 [triggers]
 crons = ["0 19 * * *"]
 
+# 승인 메일 보내기 (Cloudflare 이메일 보내기). 받는 주소는 이메일 라우팅에 인증된 주소여야 한다.
+[[send_email]]
+name = "MAILER"
+
+[vars]
+MAIL_FROM = "noreply@ohsangplay.com"
+
 # 비밀값 (wrangler secret, 배포 워크플로가 저장소 Secrets에서 넣는다)
-#   ADMIN_TOKEN  통계 조회·리포트 읽기/쓰기용 토큰. 없으면 해당 API는 503
+#   OWNER_EMAIL  승인 메일을 받을 주인 주소. 주소가 저장소에 공개되지 않게 Secret으로 둔다

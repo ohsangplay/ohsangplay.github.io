@@ -6,6 +6,7 @@
  *   GET  /site/openapi.json               API 설명서 (AI 에이전트·도구 연결용)
  *   POST /site/hit                        페이지 조회·링크 클릭 기록 (사이트의 site.js가 보냄)
  *   /site/auth/*                          메일 승인 방식 권한 요청 (src/auth.ts)
+ *   GET  /site/view                       리포트 보기 페이지 (로그인도 메일 승인)
  *
  * 토큰 필요: Authorization: Bearer <토큰>  또는  X-API-Key: <토큰>
  *   토큰은 /site/auth/request 로 요청 → 주인이 메일에서 허용 → /site/auth/token 으로 받는다
@@ -20,6 +21,7 @@
  */
 import { handleAuth, purgeAuth, requireScope } from "./auth";
 import { openapi } from "./openapi";
+import viewerHtml from "./viewer.html";
 import { Env, addDays, err, json, kstDay, randomToken, sha256 } from "./util";
 
 export type { Env };
@@ -321,6 +323,27 @@ export default {
         if (req.method === "OPTIONS") return new Response(null, { status: 204 });
         if (req.method !== "POST") return err(405, "POST만 가능해요");
         return await handleHit(req, env);
+      }
+      if (parts[0] === "view") {
+        return new Response(viewerHtml, {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-cache",
+            "x-robots-tag": "noindex",
+            "referrer-policy": "no-referrer",
+            "content-security-policy": [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+              "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+              "font-src https://cdn.jsdelivr.net",
+              "img-src 'self' https: data:",
+              "connect-src 'self'",
+              "frame-ancestors 'none'",
+              "base-uri 'none'",
+              "form-action 'self'",
+            ].join("; "),
+          },
+        });
       }
       if (parts[0] === "openapi.json") {
         return json(openapi(url.origin), 200, { "access-control-allow-origin": "*" });

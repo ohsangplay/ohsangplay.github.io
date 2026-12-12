@@ -11,6 +11,12 @@ routes = [
   { pattern = "api.ohsangplay.com/site/*", zone_name = "ohsangplay.com" },
 ]
 
+# src/*.html 을 문자열로 불러온다 (리포트 보기 페이지)
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = false
+
 [[d1_databases]]
 binding = "DB"
 database_name = "ohsangplay-site"

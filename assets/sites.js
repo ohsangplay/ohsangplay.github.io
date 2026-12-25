@@ -68,6 +68,16 @@ window.OHSANG_SITES = [
     platforms: ["web"]
   },
   {
+    name: "틈틈이 큐브",
+    category: "game",
+    description: "손가락으로 밀어서 돌리는 3D 큐브 퍼즐입니다. 초보자 7단계 튜토리얼과 힌트로 처음이어도 맞출 수 있고, 2×2부터 5×5까지 고르거나 매일 같은 큐브로 랭킹에 도전합니다.",
+    url: "https://every-cube.ohsangplay.com/",
+    page: "games/everytime-cube.html",
+    icon: "assets/icons/everytime-cube.png",
+    tags: ["퍼즐", "큐브"],
+    platforms: ["android", "ios"]
+  },
+  {
     name: "한지붕 메모",
     category: "util",
     description: "한지붕 시리즈. 초대코드 하나로 가족과 함께 쓰는 공유 메모장입니다. 글 메모와 체크리스트를 여럿이 동시에 고쳐도 안전하게 합쳐 저장합니다.",
@@ -116,5 +126,25 @@ window.OHSANG_SITES = [
     icon: "assets/icons/thousand-cranes.png",
     tags: ["종이학", "소원"],
     platforms: ["android", "ios"]
+  },
+  {
+    name: "펼쳐 뽑기",
+    category: "util",
+    description: "폴더블 폰을 접었다 펴면 랜덤 숫자가 짠 하고 나오는 앱입니다. 중복 제외로 끝까지 뽑을 수 있어 벌칙, 발표 순서, 자리 정하기에 좋습니다. 폴더블 폰 전용.",
+    url: "https://foldable.ohsangplay.com/pick/",
+    page: "games/foldpick.html",
+    icon: "assets/icons/foldpick.png",
+    tags: ["랜덤", "폴더블 전용"],
+    platforms: ["android"]
+  },
+  {
+    name: "마법의 폴더폰",
+    category: "util",
+    description: "마음속으로 묻고 폴더블 폰을 펼치면 옛날 폴더폰 화면에 대답이 한 글자씩 찍히고 목소리로 읽어 주는 재미용 앱입니다. 폴더블 폰 전용.",
+    url: "https://foldable.ohsangplay.com/magic/",
+    page: "games/foldmagic.html",
+    icon: "assets/icons/foldmagic.png",
+    tags: ["재미", "폴더블 전용"],
+    platforms: ["android"]
   }
 ];

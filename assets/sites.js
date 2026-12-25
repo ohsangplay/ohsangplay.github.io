@@ -25,7 +25,7 @@ window.OHSANG_SITES = [
     page: "games/shark-keeper.html",
     icon: "assets/icons/sharkkeeper.png",
     tags: ["육성", "도트"],
-    platforms: ["android"]
+    platforms: ["android", "ios"]
   },
   {
     name: "4S 챌린지 - 숫자야구",
@@ -35,7 +35,7 @@ window.OHSANG_SITES = [
     page: "games/4s-challenge.html",
     icon: "assets/icons/fourschallenge.png",
     tags: ["퍼즐", "추리"],
-    platforms: ["web", "android"]
+    platforms: ["web", "android", "ios"]
   },
   {
     name: "오늘도 야추",
@@ -45,7 +45,7 @@ window.OHSANG_SITES = [
     page: "games/yahchoo.html",
     icon: "assets/icons/yahchoo.png",
     tags: ["주사위", "보드게임"],
-    platforms: ["web"]
+    platforms: ["web", "android", "ios"]
   },
   {
     name: "오늘도 당구",
@@ -55,7 +55,7 @@ window.OHSANG_SITES = [
     page: "games/danggu.html",
     icon: "assets/icons/danggu.svg",
     tags: ["당구", "스포츠"],
-    platforms: ["web"]
+    platforms: ["web", "android", "ios"]
   },
   {
     name: "오늘도 빙고",
@@ -115,6 +115,6 @@ window.OHSANG_SITES = [
     page: "games/thousand-cranes.html",
     icon: "assets/icons/thousand-cranes.png",
     tags: ["종이학", "소원"],
-    platforms: ["android"]
+    platforms: ["android", "ios"]
   }
 ];
